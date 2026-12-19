@@ -94,6 +94,10 @@ pub struct OtdApp {
     #[cfg(feature = "assistant")]
     pub assistant: crate::assistant::Assistant,
 
+    /// The control socket another program (an MCP server, say) talks to the editor through.
+    #[cfg(all(feature = "remote", unix))]
+    pub remote: Option<crate::remote::Remote>,
+
     pub project_path: Option<PathBuf>,
     pub status: String,
     pub cook_error: Option<String>,
@@ -159,6 +163,8 @@ impl OtdApp {
             history: History::default(),
             #[cfg(feature = "assistant")]
             assistant: crate::assistant::Assistant::default(),
+            #[cfg(all(feature = "remote", unix))]
+            remote: crate::remote::Remote::start(cc.egui_ctx.clone()),
             project_path: None,
             status: String::new(),
             cook_error: None,
@@ -869,6 +875,11 @@ impl eframe::App for OtdApp {
         // Cook before drawing: the thumbnails egui is about to sample are the
         // textures we just rendered into.
         self.cook_frame();
+
+        // Answer whatever another program asked since the last frame, now that the
+        // textures and channels it may want to read are fresh.
+        #[cfg(all(feature = "remote", unix))]
+        self.poll_remote();
 
         self.history_keys(ui.ctx());
         self.file_keys(ui.ctx());

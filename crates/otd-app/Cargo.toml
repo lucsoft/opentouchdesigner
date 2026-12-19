@@ -9,8 +9,11 @@ rust-version.workspace = true
 [features]
 # The in-editor assistant: the `Cmd/Ctrl+K` bar, the recipe menu, camera "watch". Off with
 # --no-default-features; the same knowledge is served by `otd-mcp` (otd-cli) for an agent instead.
-default = ["assistant"]
+default = ["assistant", "remote"]
 assistant = []
+# A local socket (unix only) that lets another program read and edit the running editor:
+# the `editor_*` tools of `otd-mcp`. Off with --no-default-features.
+remote = ["dep:serde_json", "dep:image"]
 
 [dependencies]
 eframe = { version = "0.35.0", features = ["wgpu"] }
@@ -24,4 +27,6 @@ otd-engine = { version = "0.1.0", path = "../otd-engine" }
 otd-ai = { version = "0.1.0", path = "../otd-ai" }
 otd-gpu = { version = "0.1.0", path = "../otd-gpu" }
 rfd = "0.17.2"
+serde_json = { version = "1.0.151", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 wgpu = "29"

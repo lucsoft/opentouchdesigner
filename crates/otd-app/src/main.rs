@@ -6,6 +6,8 @@ mod assistant;
 mod canvas;
 mod media;
 mod params;
+#[cfg(all(feature = "remote", unix))]
+mod remote;
 #[cfg(feature = "assistant")]
 mod watch;
 

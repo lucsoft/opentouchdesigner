@@ -46,3 +46,22 @@ Any client that takes a command:
 
 The server only reads and writes the project files it is given and runs `otd`; it does not drive a running editor.
 Open the `.otd` it wrote in the editor (File → Open) to see and turn the result.
+
+## Live control of the running editor
+
+With the `remote` feature (on by default, unix only) `otd-app` listens on a private unix socket,
+`$XDG_RUNTIME_DIR/otd/editor.sock` (override with `OTD_SOCKET`, which `otd-mcp` honours too).
+The `editor_*` tools talk to it:
+
+| Tool | What it does |
+|---|---|
+| `editor_state` | open project, current component, viewer, selection, time, fps |
+| `editor_describe` | every node: type, inputs, flags, parameters and expressions, status, cook time |
+| `editor_apply` | apply a plan to the network on screen as **one undo step** (create, wire, `set`, delete, recipes) |
+| `editor_channels` | read a CHOP's real values: last/min/max per channel and the recent samples |
+| `editor_snapshot` | look at a TOP as a PNG (the viewer by default) |
+| `editor_stats` | fps, slowest nodes, shader/cook error messages |
+| `editor_view` | set the viewer or selection, play/pause, undo, save |
+
+The socket is mode 0600 in a 0700 directory; there is no network listener. Build without it with
+`--no-default-features`.

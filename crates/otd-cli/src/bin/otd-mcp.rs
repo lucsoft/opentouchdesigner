@@ -75,10 +75,12 @@ fn handle(msg: &Value) -> Option<Value> {
 }
 
 const INSTRUCTIONS: &str = "OpenTouchDesigner patches are built from a plan: call `brief` once \
-for the reply schema, every operator and the rules, then `build_patch` with a plan or a recipe name, \
-`render` to look at the result and `stats` to time it. Plans are checked against the real operator \
-registry; problems come back in the reply and the project is written anyway, so fix and build again \
-with extend=true. Use `describe_project` to see what a project contains.";
+for the reply schema, every operator and the rules. Two ways to use a plan. On files: `build_patch`, \
+`render`, `stats`, `describe_project`. On the RUNNING editor (the `editor_*` tools, which need the editor \
+open): `editor_state` and `editor_describe` to see what is there, `editor_apply` to change the network on \
+screen as one undo step, `editor_channels` to read real CHOP values, `editor_snapshot` to look at a TOP, \
+`editor_stats` for timing and error messages. Plans are checked against the real operator registry; problems \
+come back in the reply. To retune existing nodes use a plan with only `set` (and `expressions`).";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({
@@ -128,6 +130,64 @@ fn tools() -> Value {
                 },
             }),
             &["plan", "project"],
+        ),
+        tool(
+            "editor_state",
+            "The running editor: open project, the component on screen, viewer and selection, time, measured fps and cook time.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "editor_describe",
+            "Every node in the running editor's network: path, type, wired inputs, flags, parameters (with expressions), \
+             the node's own status or error message, and its cook time.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "editor_apply",
+            "Apply a plan (see brief) to the network on screen in the running editor, as one undoable step. Create nodes, \
+             wire them, retune existing ones with `set`, delete, or use recipes. Returns what was created and any problems. \
+             Shader errors show up afterwards in editor_stats.",
+            json!({"plan": {"type": "object", "description": "A plan object, same schema as build_patch."}}),
+            &["plan"],
+        ),
+        tool(
+            "editor_channels",
+            "Read a CHOP's current output in the running editor: per channel the last value, min, max, sample count \
+             and optionally the most recent samples. The way to check what audio or an analysis really delivers.",
+            json!({
+                "node": {"type": "string", "description": "CHOP path, e.g. /analyze1."},
+                "samples": {"type": "integer", "description": "Also return the last N samples per channel (max 512)."},
+            }),
+            &["node"],
+        ),
+        tool(
+            "editor_snapshot",
+            "Look at a TOP's current output in the running editor as a PNG. Defaults to the node in the viewer.",
+            json!({
+                "node": {"type": "string", "description": "TOP path. Omit for the viewer."},
+                "max_width": {"type": "integer", "description": "Downscale to this width. Default 960."},
+            }),
+            &[],
+        ),
+        tool(
+            "editor_stats",
+            "Timing of the running editor: measured fps, total cook time, the slowest nodes, and every node's status or error message.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "editor_view",
+            "Put a node in the editor's viewer, or select nodes, start/stop the timeline, undo the last change, or save.",
+            json!({
+                "viewer": {"type": "string", "description": "Node path to show in the viewer."},
+                "select": {"type": "array", "items": {"type": "string"}, "description": "Node paths to select."},
+                "playing": {"type": "boolean", "description": "Start or stop the timeline."},
+                "undo": {"type": "boolean", "description": "Undo the last change."},
+                "save": {"type": "boolean", "description": "Save the project (to its own path)."},
+            }),
+            &[],
         ),
         tool(
             "describe_project",
@@ -187,6 +247,15 @@ fn call(params: &Value) -> Value {
         "describe_project" => describe_project(&args),
         "render" => render(&args),
         "stats" => stats(&args),
+        "editor_state" => editor_text(json!({"cmd": "state"})),
+        "editor_describe" => editor_text(json!({"cmd": "describe"})),
+        "editor_stats" => editor_text(json!({"cmd": "stats"})),
+        "editor_apply" => editor_text(json!({"cmd": "apply", "plan": args.get("plan")})),
+        "editor_channels" => editor_text(json!({
+            "cmd": "channels", "node": args.get("node"), "samples": args.get("samples"),
+        })),
+        "editor_snapshot" => editor_snapshot(&args),
+        "editor_view" => editor_view(&args),
         other => Err(format!("unknown tool `{other}`")),
     };
     outcome.unwrap_or_else(fail)
@@ -423,6 +492,128 @@ fn stats(args: &Value) -> Result<Value, String> {
     Ok(reply(vec![text(join_output(&ran))], !ran.ok))
 }
 
+// ------------------------------------------------------------- the editor
+
+/// Where the running editor listens; the same rule as the editor's own.
+fn editor_socket() -> PathBuf {
+    if let Some(p) = std::env::var_os("OTD_SOCKET") {
+        return PathBuf::from(p);
+    }
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) => PathBuf::from(dir).join("otd").join("editor.sock"),
+        None => {
+            let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+            std::env::temp_dir().join(format!("otd-editor-{user}.sock"))
+        }
+    }
+}
+
+/// One command to the running editor, one reply. `Err` carries the editor's own message.
+#[cfg(unix)]
+fn editor(command: Value) -> Result<Value, String> {
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let path = editor_socket();
+    let mut stream = UnixStream::connect(&path).map_err(|e| {
+        format!(
+            "the editor is not running or has no control socket ({}: {e}). Start otd-app, \
+             from a build with the `remote` feature.",
+            path.display()
+        )
+    })?;
+    stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
+    writeln!(stream, "{command}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    std::io::BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|e| format!("no reply from the editor: {e}"))?;
+    let reply: Value = serde_json::from_str(line.trim()).map_err(|e| format!("bad reply: {e}"))?;
+    if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok(reply)
+    } else {
+        Err(reply
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("the editor refused")
+            .to_string())
+    }
+}
+
+#[cfg(not(unix))]
+fn editor(_command: Value) -> Result<Value, String> {
+    Err("live editor control needs a unix socket".into())
+}
+
+fn editor_text(command: Value) -> Result<Value, String> {
+    let mut reply = editor(command)?;
+    if let Some(o) = reply.as_object_mut() {
+        o.remove("ok");
+    }
+    let body = serde_json::to_string_pretty(&reply).map_err(|e| e.to_string())?;
+    Ok(reply_ok(vec![text(body)]))
+}
+
+fn reply_ok(content: Vec<Value>) -> Value {
+    reply(content, false)
+}
+
+fn editor_snapshot(args: &Value) -> Result<Value, String> {
+    let reply = editor(json!({
+        "cmd": "snapshot", "node": args.get("node"), "max_width": args.get("max_width"),
+    }))?;
+    let file = reply
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or("the editor sent no file")?
+        .to_string();
+    let png = std::fs::read(&file).map_err(|e| format!("{file}: {e}"));
+    let _ = std::fs::remove_file(&file);
+    let png = png?;
+    let note = format!(
+        "{} {}x{} (source {}x{})",
+        reply["node"].as_str().unwrap_or("?"),
+        reply["width"],
+        reply["height"],
+        reply["source_width"],
+        reply["source_height"]
+    );
+    Ok(reply_ok(vec![
+        json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+        text(note),
+    ]))
+}
+
+/// The small commands in one tool: viewer, selection, transport, undo, save.
+fn editor_view(args: &Value) -> Result<Value, String> {
+    let mut done = Vec::new();
+    if let Some(node) = args.get("viewer").and_then(Value::as_str) {
+        editor(json!({"cmd": "view", "node": node}))?;
+        done.push(format!("viewer = {node}"));
+    }
+    if let Some(nodes) = args.get("select").filter(|v| v.is_array()) {
+        editor(json!({"cmd": "select", "nodes": nodes}))?;
+        done.push("selection set".to_string());
+    }
+    if let Some(playing) = args.get("playing").and_then(Value::as_bool) {
+        editor(json!({"cmd": "play", "playing": playing}))?;
+        done.push(format!("playing = {playing}"));
+    }
+    if args.get("undo").and_then(Value::as_bool) == Some(true) {
+        let r = editor(json!({"cmd": "undo"}))?;
+        done.push(format!("undo: {}", r["status"].as_str().unwrap_or("")));
+    }
+    if args.get("save").and_then(Value::as_bool) == Some(true) {
+        let r = editor(json!({"cmd": "save"}))?;
+        done.push(format!("save: {}", r["status"].as_str().unwrap_or("")));
+    }
+    if done.is_empty() {
+        return Err("nothing to do: pass viewer, select, playing, undo or save".into());
+    }
+    Ok(reply_ok(vec![text(done.join("\n"))]))
+}
+
 fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -467,7 +658,11 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["brief", "recipes", "operator_docs", "build_patch", "describe_project", "render", "stats"]
+            [
+                "brief", "recipes", "operator_docs", "build_patch", "editor_state", "editor_describe",
+                "editor_apply", "editor_channels", "editor_snapshot", "editor_stats", "editor_view",
+                "describe_project", "render", "stats"
+            ]
         );
         for name in names {
             let r = call(&json!({"name": name, "arguments": {}}));
