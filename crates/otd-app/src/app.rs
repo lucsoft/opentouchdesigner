@@ -91,6 +91,7 @@ pub struct OtdApp {
     pub history: History,
 
     /// The assistant panel: describe a patch, get operators.
+    #[cfg(feature = "assistant")]
     pub assistant: crate::assistant::Assistant,
 
     pub project_path: Option<PathBuf>,
@@ -156,6 +157,7 @@ impl OtdApp {
             thumbs: HashMap::new(),
             visible: Vec::new(),
             history: History::default(),
+            #[cfg(feature = "assistant")]
             assistant: crate::assistant::Assistant::default(),
             project_path: None,
             status: String::new(),
@@ -171,12 +173,18 @@ impl OtdApp {
 
     /// Load one of the built-in patches (see `otd_gpu::demo`). The editor
     /// opens on `starter`, which is the Phase 0 exit criterion made visible.
+    /// Forget what the assistant was told about the network: it is about to change under it.
+    fn reset_assistant_context(&mut self) {
+        #[cfg(feature = "assistant")]
+        self.assistant.reset_context();
+    }
+
     pub fn load_demo(&mut self, name: &str) {
         let Some((graph, out)) = otd_engine::demo::by_name(name, &self.registry) else {
             self.status = format!("no built-in patch called `{name}`");
             return;
         };
-        self.assistant.reset_context();
+        self.reset_assistant_context();
         self.graph = graph;
         self.engines.reset();
         self.cook.reset();
@@ -669,8 +677,9 @@ impl OtdApp {
     ///
     /// One undo, like everything else the assistant does, because the whole
     /// point of it is to be the fast way back from a patch that went wrong.
+    #[cfg_attr(not(feature = "assistant"), allow(dead_code))]
     pub fn clear_network(&mut self) -> usize {
-        self.assistant.reset_context();
+        self.reset_assistant_context();
         let doomed: Vec<NodeId> = self.graph.node(self.current).children.clone();
         if doomed.is_empty() {
             return 0;
@@ -828,7 +837,7 @@ impl OtdApp {
         };
         match Project::open(&path, &self.registry) {
             Ok(graph) => {
-                self.assistant.reset_context();
+                self.reset_assistant_context();
                 self.graph = graph;
                 self.engines.top.reset();
                 self.cook.reset();
@@ -896,8 +905,11 @@ impl eframe::App for OtdApp {
             self.side_panel(ui);
             crate::canvas::show(self, ui);
         }
-        crate::assistant::bar(self, ui.ctx());
-        crate::assistant::window(self, ui.ctx());
+        #[cfg(feature = "assistant")]
+        {
+            crate::assistant::bar(self, ui.ctx());
+            crate::assistant::window(self, ui.ctx());
+        }
         self.output_viewport(ui.ctx());
 
         // Files can be dropped in either mode: a performer swapping a clip
@@ -1099,6 +1111,7 @@ impl OtdApp {
                 {
                     self.toggle_record();
                 }
+                #[cfg(feature = "assistant")]
                 ui.toggle_value(&mut self.assistant.bar, "✨ Assistant")
                     .on_hover_text("Describe a patch and have it built here — Cmd/Ctrl+K");
                 ui.toggle_value(&mut self.show_monitor, "Perf")

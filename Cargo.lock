@@ -2891,6 +2891,7 @@ dependencies = [
  "otd-core",
  "otd-engine",
  "otd-gpu",
+ "serde_json",
 ]
 
 [[package]]

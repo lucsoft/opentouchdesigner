@@ -185,6 +185,7 @@ pub fn handle_drops(app: &mut OtdApp, ctx: &egui::Context) {
     // An image let go over the assistant bar is a reference to build *from*,
     // not material to build *with*. Anywhere else on the window it is still a
     // Movie File In, which is what dropping a picture on a node graph means.
+    #[cfg(feature = "assistant")]
     if crate::assistant::claim_drop(app, &dropped, at) {
         return;
     }
@@ -224,7 +225,10 @@ pub fn hover_overlay(app: &OtdApp, ctx: &egui::Context) {
 
     // Held over the assistant bar, the same file means something else, and
     // the overlay has to say which one is about to happen.
+    #[cfg(feature = "assistant")]
     let as_reference = crate::assistant::would_claim(app, &hovered, ctx.pointer_latest_pos());
+    #[cfg(not(feature = "assistant"))]
+    let as_reference = false;
 
     let mut y = rect.center().y - (hovered.len().min(8) as f32 * 24.0) / 2.0 - 22.0;
     painter.text(
@@ -338,7 +342,9 @@ pub fn effects_menu(app: &mut OtdApp, ui: &mut egui::Ui) {
     }
     // Whole chains, not one operator: the video recipes wire from the
     // selected node the same way a single effect does.
+    #[cfg(feature = "assistant")]
     ui.separator();
+    #[cfg(feature = "assistant")]
     ui.menu_button("Recipes", |ui| {
         for recipe in otd_ai::recipes::all()
             .iter()

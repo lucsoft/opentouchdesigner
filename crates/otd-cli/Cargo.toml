@@ -10,6 +10,17 @@ rust-version.workspace = true
 name = "otd"
 path = "src/main.rs"
 
+# The assistant's knowledge and checks as an MCP server, for an agent to drive.
+# Off with --no-default-features.
+[[bin]]
+name = "otd-mcp"
+path = "src/bin/otd-mcp.rs"
+required-features = ["mcp"]
+
+[features]
+default = ["mcp"]
+mcp = ["dep:serde_json"]
+
 [dependencies]
 otd-core = { version = "0.1.0", path = "../otd-core" }
 otd-engine = { version = "0.1.0", path = "../otd-engine" }
@@ -17,6 +28,7 @@ otd-gpu = { version = "0.1.0", path = "../otd-gpu" }
 # `plan` and `brief`: the assistant's checks, without the model.
 otd-ai = { version = "0.1.0", path = "../otd-ai" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde_json = { version = "1.0.151", optional = true }
 
 [dev-dependencies]
 otd-core = { version = "0.1.0", path = "../otd-core" }

@@ -6,6 +6,12 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# The in-editor assistant: the `Cmd/Ctrl+K` bar, the recipe menu, camera "watch". Off with
+# --no-default-features; the same knowledge is served by `otd-mcp` (otd-cli) for an agent instead.
+default = ["assistant"]
+assistant = []
+
 [dependencies]
 eframe = { version = "0.35.0", features = ["wgpu"] }
 egui = "0.35.0"

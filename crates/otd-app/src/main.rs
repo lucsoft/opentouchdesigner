@@ -1,10 +1,12 @@
 //! OpenTouchDesigner — the editor shell.
 
 mod app;
+#[cfg(feature = "assistant")]
 mod assistant;
 mod canvas;
 mod media;
 mod params;
+#[cfg(feature = "assistant")]
 mod watch;
 
 fn main() -> eframe::Result<()> {
