@@ -147,10 +147,21 @@ fn tools() -> Value {
         tool(
             "editor_apply",
             "Apply a plan (see brief) to the network on screen in the running editor, as one undoable step. Create nodes, \
-             wire them, retune existing ones with `set`, delete, or use recipes. Returns what was created and any problems. \
+             wire them, retune existing ones with `set`, delete, or use recipes. The project is saved afterwards (to its own path). Returns what was created and any problems. \
              Shader errors show up afterwards in editor_stats.",
-            json!({"plan": {"type": "object", "description": "A plan object, same schema as build_patch."}}),
+            json!({
+                "plan": {"type": "object", "description": "A plan object, same schema as build_patch."},
+                "save": {"type": "boolean", "description": "Save the project afterwards. Default true; an untitled project is reported as not saved."},
+            }),
             &["plan"],
+        ),
+        tool(
+            "editor_move",
+            "Move nodes in the running editor's network (canvas coordinates), as one undo step. Use it to untangle a layout \
+             after editor_apply warns that nodes overlap. Nodes are about 176x100 big; editor_describe lists every position.",
+            json!({"nodes": {"type": "object", "description": "Map of node path to [x, y], e.g. {\"/noise1\": [0, 0]}.",
+                             "additionalProperties": {"type": "array", "items": {"type": "number"}}}}),
+            &["nodes"],
         ),
         tool(
             "editor_channels",
@@ -250,10 +261,11 @@ fn call(params: &Value) -> Value {
         "editor_state" => editor_text(json!({"cmd": "state"})),
         "editor_describe" => editor_text(json!({"cmd": "describe"})),
         "editor_stats" => editor_text(json!({"cmd": "stats"})),
-        "editor_apply" => editor_text(json!({"cmd": "apply", "plan": args.get("plan")})),
+        "editor_apply" => editor_text(json!({"cmd": "apply", "plan": args.get("plan"), "save": args.get("save")})),
         "editor_channels" => editor_text(json!({
             "cmd": "channels", "node": args.get("node"), "samples": args.get("samples"),
         })),
+        "editor_move" => editor_text(json!({"cmd": "move", "nodes": args.get("nodes")})),
         "editor_snapshot" => editor_snapshot(&args),
         "editor_view" => editor_view(&args),
         other => Err(format!("unknown tool `{other}`")),
@@ -660,7 +672,7 @@ mod tests {
             names,
             [
                 "brief", "recipes", "operator_docs", "build_patch", "editor_state", "editor_describe",
-                "editor_apply", "editor_channels", "editor_snapshot", "editor_stats", "editor_view",
+                "editor_apply", "editor_move", "editor_channels", "editor_snapshot", "editor_stats", "editor_view",
                 "describe_project", "render", "stats"
             ]
         );

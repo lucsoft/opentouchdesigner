@@ -57,7 +57,8 @@ The `editor_*` tools talk to it:
 |---|---|
 | `editor_state` | open project, current component, viewer, selection, time, fps |
 | `editor_describe` | every node: type, inputs, flags, parameters and expressions, status, cook time |
-| `editor_apply` | apply a plan to the network on screen as **one undo step** (create, wire, `set`, delete, recipes) |
+| `editor_apply` | apply a plan to the network on screen as **one undo step** (create, wire, `set`, delete, recipes), then saves the project (`save: false` to skip; untitled projects are reported as unsaved) |
+| `editor_move` | move nodes (one undo step); `editor_apply` warns when nodes overlap so they can be tidied |
 | `editor_channels` | read a CHOP's real values: last/min/max per channel and the recent samples |
 | `editor_snapshot` | look at a TOP as a PNG (the viewer by default) |
 | `editor_stats` | fps, slowest nodes, shader/cook error messages |

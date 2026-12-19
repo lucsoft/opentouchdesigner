@@ -176,6 +176,7 @@ impl OtdApp {
             "channels" => self.remote_channels(req),
             "snapshot" => self.remote_snapshot(req),
             "apply" => self.remote_apply(req),
+            "move" => self.remote_move(req),
             "view" => {
                 let id = self.arg_node(req, "node")?;
                 self.viewer = Some(id);
@@ -210,12 +211,64 @@ impl OtdApp {
             }
             "save" => {
                 let path = req.get("path").and_then(Value::as_str).map(PathBuf::from);
-                self.save(path);
-                Ok(json!({"project": self.project_path.as_ref().map(|p| p.display().to_string()),
-                          "status": self.status}))
+                let saved = self.remote_save(path)?;
+                Ok(json!({"project": saved, "status": self.status}))
             }
             other => Err(format!("unknown command `{other}`")),
         }
+    }
+
+    /// Write the project to `path`, or to its own path. Never asks: a file dialog would hang the
+    /// editor on a question nobody at the keyboard knows is being asked.
+    fn remote_save(&mut self, path: Option<PathBuf>) -> Result<String, String> {
+        let target = path
+            .or_else(|| self.project_path.clone())
+            .ok_or("the project is untitled: pass a `path` to save it somewhere")?;
+        self.save(Some(target.clone()));
+        if self.status.starts_with("Save failed") {
+            return Err(self.status.clone());
+        }
+        Ok(target.display().to_string())
+    }
+
+    /// Pairs of nodes in the component on screen whose boxes overlap, as `a overlaps b`.
+    fn overlaps(&self) -> Vec<String> {
+        use crate::canvas::{NODE_H, NODE_W};
+        let ids: Vec<NodeId> = self.graph.children(self.current).to_vec();
+        let mut out = Vec::new();
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                let (pa, pb) = (self.graph.node(*a).pos, self.graph.node(*b).pos);
+                if (pa[0] - pb[0]).abs() < NODE_W && (pa[1] - pb[1]).abs() < NODE_H {
+                    out.push(format!("{} overlaps {}", self.graph.path(*a), self.graph.path(*b)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Move nodes: `{"nodes": {"/noise1": [x, y]}}`, canvas space, one undo step.
+    fn remote_move(&mut self, req: &Value) -> Result<Value, String> {
+        let nodes = req
+            .get("nodes")
+            .and_then(Value::as_object)
+            .ok_or("`nodes` must map a path to [x, y]")?;
+        let mut moves = Vec::new();
+        for (path, to) in nodes {
+            let id = self.node_by_path(path)?;
+            let xy = to
+                .as_array()
+                .filter(|a| a.len() == 2)
+                .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]))
+                .ok_or_else(|| format!("{path}: position must be [x, y]"))?;
+            moves.push((id, xy));
+        }
+        self.edit("remote move");
+        for (id, xy) in &moves {
+            self.graph.node_mut(*id).pos = *xy;
+        }
+        Ok(json!({"moved": moves.len(), "overlaps": self.overlaps(),
+                  "node_size": [crate::canvas::NODE_W, crate::canvas::NODE_H]}))
     }
 
     fn remote_state(&self) -> Value {
@@ -252,6 +305,7 @@ impl OtdApp {
                 json!({
                     "path": self.graph.path(id),
                     "type": n.op_type,
+                    "pos": n.pos,
                     "inputs": inputs,
                     "flags": {"display": n.flags.display, "render": n.flags.render, "bypass": n.flags.bypass},
                     "params": n.params,
@@ -391,6 +445,15 @@ impl OtdApp {
         }
 
         problems.extend(applied.warnings.iter().cloned());
+        let overlaps = self.overlaps();
+        if !overlaps.is_empty() {
+            problems.push(format!(
+                "nodes overlap ({}x{} each): {}. Reposition with editor_move.",
+                crate::canvas::NODE_W,
+                crate::canvas::NODE_H,
+                overlaps.join("; ")
+            ));
+        }
         problems.extend(
             patch::unresolved_refs(&self.graph, current, &applied.created)
                 .into_iter()
@@ -403,7 +466,18 @@ impl OtdApp {
             applied.changed.len(),
             applied.removed.len()
         );
+        // Saved by default, so what is on screen is what is on disk. `"save": false` opts out.
+        let autosave = req.get("save").and_then(Value::as_bool).unwrap_or(true);
+        let saved = if !autosave {
+            json!("skipped (save=false)")
+        } else {
+            match self.remote_save(None) {
+                Ok(path) => json!(path),
+                Err(e) => json!(format!("not saved: {e}")),
+            }
+        };
         Ok(json!({
+            "saved": saved,
             "created": applied.created,
             "changed": applied.changed,
             "removed": applied.removed,
