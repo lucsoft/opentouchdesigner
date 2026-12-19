@@ -291,6 +291,47 @@ fn bezier(a: Pos2, b: Pos2, stroke: Stroke) -> egui::Shape {
     ))
 }
 
+/// Where a wire being dragged would land on a node, as of the pointer.
+enum WireHover {
+    /// The pointer is not near this node.
+    None,
+    /// The wire would connect to this input.
+    Target(usize),
+    /// The pointer is on the node but nothing there accepts the wire; says why.
+    Rejected(String),
+}
+
+/// A wire can be dropped anywhere on a node, or just outside it, and lands on
+/// the nearest input that accepts it. Aiming at a 10 px port was the clumsy part.
+fn wire_hover(app: &OtdApp, from: NodeId, id: NodeId, rect: Rect, pointer: Pos2) -> WireHover {
+    if id == from || !rect.expand(PORT_R * 2.5 * app.view.zoom).contains(pointer) {
+        return WireHover::None;
+    }
+    let count = app.graph.node(id).inputs.len();
+    let mut best: Option<(usize, f32)> = None;
+    let mut reason: Option<String> = None;
+    for i in 0..count {
+        match app.graph.can_connect(from, id, i) {
+            Ok(()) => {
+                let dist = (input_port_pos(rect, i, count).y - pointer.y).abs();
+                if best.is_none_or(|(_, d)| dist < d) {
+                    best = Some((i, dist));
+                }
+            }
+            Err(e) => {
+                reason.get_or_insert_with(|| e.to_string());
+            }
+        }
+    }
+    match best {
+        Some((i, _)) => WireHover::Target(i),
+        None => WireHover::Rejected(reason.unwrap_or_else(|| "this node has no inputs".into())),
+    }
+}
+
+const WIRE_OK: Color32 = Color32::from_rgb(120, 220, 140);
+const WIRE_REJECTED: Color32 = Color32::from_rgb(235, 110, 110);
+
 fn draw_pending_wire(app: &OtdApp, ui: &egui::Ui, _origin: Pos2, rects: &[(NodeId, Rect)]) {
     let Some(DragState::Wire { from }) = app.drag else {
         return;
@@ -302,9 +343,19 @@ fn draw_pending_wire(app: &OtdApp, ui: &egui::Ui, _origin: Pos2, rects: &[(NodeI
         return;
     };
     let color = family_color(app.graph.node(from).family);
+    // Over a node that accepts it, the wire snaps to the input it would take.
+    let mut end = pointer;
+    let mut color = color;
+    for (id, rect) in rects {
+        if let WireHover::Target(i) = wire_hover(app, from, *id, *rect, pointer) {
+            end = input_port_pos(*rect, i, app.graph.node(*id).inputs.len());
+            color = WIRE_OK;
+            break;
+        }
+    }
     ui.painter().add(bezier(
         output_port_pos(*src_rect),
-        pointer,
+        end,
         Stroke::new(2.0, color),
     ));
 }
@@ -629,8 +680,63 @@ fn draw_node(app: &mut OtdApp, ui: &mut egui::Ui, id: NodeId, rect: Rect, origin
         );
     }
 
+    // ---- feedback while a wire is dragged: what accepts it, and where it lands
+    let wire_drag = match app.drag {
+        Some(DragState::Wire { from }) if from != id => Some(from),
+        _ => None,
+    };
+    if let Some(from) = wire_drag {
+        let hover = ui
+            .ctx()
+            .pointer_latest_pos()
+            .map_or(WireHover::None, |p| wire_hover(app, from, id, rect, p));
+        let accepts_any = (0..input_count).any(|i| app.graph.can_connect(from, id, i).is_ok());
+        let painter = ui.painter();
+        if !accepts_any {
+            painter.rect_filled(rect, radius, Color32::from_black_alpha(130));
+        } else {
+            for i in 0..input_count {
+                if app.graph.can_connect(from, id, i).is_ok() {
+                    painter.circle_stroke(
+                        input_port_pos(rect, i, input_count),
+                        PORT_R * 1.9 * zoom,
+                        Stroke::new(1.5, WIRE_OK.gamma_multiply(0.6)),
+                    );
+                }
+            }
+        }
+        match hover {
+            WireHover::Target(i) => {
+                painter.rect_stroke(
+                    rect.expand(2.0),
+                    radius,
+                    Stroke::new(2.0, WIRE_OK),
+                    StrokeKind::Outside,
+                );
+                painter.circle_filled(
+                    input_port_pos(rect, i, input_count),
+                    PORT_R * 1.7 * zoom,
+                    WIRE_OK,
+                );
+            }
+            WireHover::Rejected(_) => {
+                painter.rect_stroke(
+                    rect.expand(2.0),
+                    radius,
+                    Stroke::new(2.0, WIRE_REJECTED),
+                    StrokeKind::Outside,
+                );
+            }
+            WireHover::None => {}
+        }
+    }
+
     // ---- interaction
-    let out_rect = Rect::from_center_size(out_pos, Vec2::splat(PORT_R * 3.0 * zoom));
+    // The node body goes first: widgets added later sit on top, and the ports
+    // straddle the node's edge, so created before the body only their outer
+    // half could be hit.
+    let body_resp = ui.interact(rect, egui::Id::new(("node", id)), Sense::click_and_drag());
+    let out_rect = Rect::from_center_size(out_pos, Vec2::splat(PORT_R * 4.0 * zoom));
     let out_resp = ui.interact(
         out_rect,
         egui::Id::new(("out", id)),
@@ -644,19 +750,6 @@ fn draw_node(app: &mut OtdApp, ui: &mut egui::Ui, id: NodeId, rect: Rect, origin
         let p = input_port_pos(rect, i, input_count);
         let r = Rect::from_center_size(p, Vec2::splat(PORT_R * 3.0 * zoom));
         let resp = ui.interact(r, egui::Id::new(("in", id, i)), Sense::click_and_drag());
-        if resp.hovered() {
-            if let Some(DragState::Wire { from }) = app.drag {
-                if ui.ctx().input(|inp| inp.pointer.any_released()) {
-                    app.edit("wire");
-                    app.history.end_gesture();
-                    match app.graph.connect(from, id, i) {
-                        Ok(()) => app.status = String::new(),
-                        Err(e) => app.status = e.to_string(),
-                    }
-                    app.drag = None;
-                }
-            }
-        }
         if resp.clicked() {
             app.edit("unwire");
             app.history.end_gesture();
@@ -667,7 +760,6 @@ fn draw_node(app: &mut OtdApp, ui: &mut egui::Ui, id: NodeId, rect: Rect, origin
         }
     }
 
-    let body_resp = ui.interact(rect, egui::Id::new(("node", id)), Sense::click_and_drag());
     if body_resp.clicked() {
         // Shift or Cmd extends; a plain click replaces. Both are what every
         // other canvas does, and guessing wrong costs the whole selection.
@@ -700,6 +792,26 @@ fn draw_node(app: &mut OtdApp, ui: &mut egui::Ui, id: NodeId, rect: Rect, origin
         }
     }
     node_menu(app, &body_resp, id);
+
+    // Dropping a wire on the node, not only on a port, connects it.
+    if let Some(from) = wire_drag {
+        let released = ui.ctx().input(|inp| inp.pointer.any_released());
+        if let (true, Some(p)) = (released, ui.ctx().pointer_latest_pos()) {
+            match wire_hover(app, from, id, rect, p) {
+                WireHover::Target(i) => {
+                    app.edit("wire");
+                    app.history.end_gesture();
+                    match app.graph.connect(from, id, i) {
+                        Ok(()) => app.status = String::new(),
+                        Err(e) => app.status = e.to_string(),
+                    }
+                    app.drag = None;
+                }
+                WireHover::Rejected(why) => app.status = why,
+                WireHover::None => {}
+            }
+        }
+    }
 
     if body_resp.hovered() {
         let summary = app
