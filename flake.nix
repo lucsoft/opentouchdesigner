@@ -20,7 +20,7 @@
           lib = pkgs.lib;
 
           # What eframe/winit/wgpu and rfd load at runtime without linking against them.
-          runtimeLibraries = lib.optionals pkgs.stdenv.isLinux [
+          runtimeLibraries = lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.vulkan-loader
             pkgs.libGL
             pkgs.libxkbcommon
@@ -52,7 +52,7 @@
               pkgs.python3
               pkgs.openssl
             ]
-            ++ lib.optionals pkgs.stdenv.isLinux [
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.alsa-lib
               pkgs.gtk3
               pkgs.libxkbcommon
@@ -63,7 +63,7 @@
             doCheck = false;
 
             # otd-app is the editor, otd the command line.
-            postFixup = lib.optionalString pkgs.stdenv.isLinux ''
+            postFixup = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               wrapProgram $out/bin/otd-app \
                 --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}:/run/opengl-driver/lib \
                 --prefix PATH : ${lib.makeBinPath [ pkgs.ffmpeg ]}
@@ -98,7 +98,7 @@
             pkgs.ffmpeg
           ];
           LD_LIBRARY_PATH = nixpkgs.lib.makeLibraryPath (
-            nixpkgs.lib.optionals pkgs.stdenv.isLinux [
+            nixpkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.vulkan-loader
               pkgs.libGL
               pkgs.libxkbcommon
