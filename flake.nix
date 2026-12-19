@@ -32,6 +32,7 @@
             pkgs.libxcb
             pkgs.alsa-lib
             pkgs.gtk3
+            pkgs.dbus
           ];
 
           otd = pkgs.rustPlatform.buildRustPackage {
@@ -64,9 +65,11 @@
             # otd-app is the editor, otd the command line.
             postFixup = lib.optionalString pkgs.stdenv.isLinux ''
               wrapProgram $out/bin/otd-app \
-                --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}:/run/opengl-driver/lib
+                --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}:/run/opengl-driver/lib \
+                --prefix PATH : ${lib.makeBinPath [ pkgs.ffmpeg ]}
               wrapProgram $out/bin/otd \
-                --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}:/run/opengl-driver/lib
+                --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}:/run/opengl-driver/lib \
+                --prefix PATH : ${lib.makeBinPath [ pkgs.ffmpeg ]}
             '';
 
             meta = {
@@ -92,6 +95,7 @@
             pkgs.clippy
             pkgs.rustfmt
             pkgs.rust-analyzer
+            pkgs.ffmpeg
           ];
           LD_LIBRARY_PATH = nixpkgs.lib.makeLibraryPath (
             nixpkgs.lib.optionals pkgs.stdenv.isLinux [
@@ -106,6 +110,7 @@
               pkgs.libxcb
               pkgs.alsa-lib
               pkgs.gtk3
+              pkgs.dbus
             ]
           );
         };
