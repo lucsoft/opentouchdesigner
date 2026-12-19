@@ -599,6 +599,21 @@ impl Graph {
         dst: NodeId,
         input_index: usize,
     ) -> Result<(), GraphError> {
+        self.can_connect(src, dst, input_index)?;
+        let n = &mut self.nodes[dst];
+        n.inputs[input_index] = Some(src);
+        n.revision += 1;
+        Ok(())
+    }
+
+    /// Would `connect` accept this wire? Changes nothing, so the editor can ask
+    /// while a wire is being dragged.
+    pub fn can_connect(
+        &self,
+        src: NodeId,
+        dst: NodeId,
+        input_index: usize,
+    ) -> Result<(), GraphError> {
         if !self.nodes.contains_key(src) || !self.nodes.contains_key(dst) {
             return Err(GraphError::NoSuchNode);
         }
@@ -618,9 +633,6 @@ impl Graph {
         if src == dst || self.reaches_upstream(src, dst) {
             return Err(GraphError::WouldCycle);
         }
-        let n = &mut self.nodes[dst];
-        n.inputs[input_index] = Some(src);
-        n.revision += 1;
         Ok(())
     }
 
