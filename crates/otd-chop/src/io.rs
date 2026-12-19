@@ -91,6 +91,47 @@ fn device_name(device: &cpal::Device) -> Option<String> {
     device.description().ok().map(|d| d.name().to_string())
 }
 
+/// The device's ALSA-style id without the host prefix, e.g. `pipewire` or `default`.
+fn device_pcm_id(device: &cpal::Device) -> Option<String> {
+    let id = device.id().ok()?.to_string();
+    Some(match id.split_once(':') {
+        Some((_, rest)) => rest.to_string(),
+        None => id,
+    })
+}
+
+/// A device matches its description name or its id, ignoring case, so `pipewire`
+/// works as well as `PipeWire Sound Server`.
+fn device_matches(device: &cpal::Device, requested: &str) -> bool {
+    let requested = requested.trim();
+    device_name(device).is_some_and(|n| n.eq_ignore_ascii_case(requested))
+        || device_pcm_id(device).is_some_and(|i| i.eq_ignore_ascii_case(requested))
+}
+
+/// What can be typed in the Device field, for the "no such device" message.
+fn device_choices(devices: &[cpal::Device]) -> String {
+    let list: Vec<String> = devices
+        .iter()
+        .filter_map(|d| match (device_name(d), device_pcm_id(d)) {
+            (Some(n), Some(i)) if n != i => Some(format!("{i} ({n})")),
+            (Some(n), _) => Some(n),
+            (None, Some(i)) => Some(i),
+            _ => None,
+        })
+        .collect();
+    list.join(", ")
+}
+
+fn find_device(devices: Vec<cpal::Device>, requested: &str, kind: &str) -> Result<cpal::Device, String> {
+    if let Some(i) = devices.iter().position(|d| device_matches(d, requested)) {
+        return Ok(devices.into_iter().nth(i).expect("position is in range"));
+    }
+    Err(format!(
+        "no audio {kind} device called `{requested}`; available: {}",
+        device_choices(&devices)
+    ))
+}
+
 // -------------------------------------------------------------- audio in
 
 struct AudioIn {
@@ -110,10 +151,11 @@ impl AudioIn {
             host.default_input_device()
                 .ok_or("no default audio input device")?
         } else {
-            host.input_devices()
-                .map_err(|e| e.to_string())?
-                .find(|d| device_name(d).map(|n| n == requested).unwrap_or(false))
-                .ok_or_else(|| format!("no audio input device called `{requested}`"))?
+            find_device(
+                host.input_devices().map_err(|e| e.to_string())?.collect(),
+                requested,
+                "input",
+            )?
         };
         let name = device_name(&device).unwrap_or_else(|| "?".to_string());
         let config = device
@@ -355,10 +397,11 @@ impl AudioOut {
             host.default_output_device()
                 .ok_or("no default audio output device")?
         } else {
-            host.output_devices()
-                .map_err(|e| e.to_string())?
-                .find(|d| device_name(d).map(|n| n == requested).unwrap_or(false))
-                .ok_or_else(|| format!("no audio output device called `{requested}`"))?
+            find_device(
+                host.output_devices().map_err(|e| e.to_string())?.collect(),
+                requested,
+                "output",
+            )?
         };
         let name = device_name(&device).unwrap_or_else(|| "?".to_string());
         let config = device
